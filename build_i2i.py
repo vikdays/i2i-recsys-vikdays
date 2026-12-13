@@ -4,10 +4,12 @@ from pathlib import Path
 from baseline import DAY_US, open_database
 
 
-HISTORY_DAYS = 7
-MAX_ITEMS_PER_GROUP = 10
-MIN_COMMON_USERS = 2
-MAX_NEIGHBORS = 200
+HISTORY_DAYS = 21
+MAX_ITEMS_PER_GROUP = 20
+MIN_COMMON_USERS = 1
+MAX_NEIGHBORS = 80
+# Уменьшает доверие к связям с небольшим числом общих покупателей.
+SIMILARITY_ALPHA = 10
 
 
 def train_i2i(requests_path, cutoff, output_path):
@@ -24,7 +26,7 @@ def train_i2i(requests_path, cutoff, output_path):
                 item_id,
                 MAX(event_time_offset_us) AS last_view_time_us
             FROM read_parquet('public_dataset/history.parquet')
-            WHERE event_type = 'view'
+            WHERE event_type IN ('view', 'favorite')
               AND event_time_offset_us > {start}
               AND event_time_offset_us <= {cutoff}
             GROUP BY user_id, item_id
@@ -112,7 +114,7 @@ def train_i2i(requests_path, cutoff, output_path):
                     p.common_users / SQRT(
                         CAST(a.users AS DOUBLE)
                         * CAST(b.users AS DOUBLE)
-                    ) AS score
+                    ) * p.common_users / (p.common_users + {SIMILARITY_ALPHA}) AS score
                 FROM item_pairs AS p
                 JOIN item_users AS a
                     ON a.item_id = p.item_a
@@ -209,6 +211,7 @@ def train_i2i(requests_path, cutoff, output_path):
         "max_items_per_group": MAX_ITEMS_PER_GROUP,
         "min_common_users": MIN_COMMON_USERS,
         "max_neighbors": MAX_NEIGHBORS,
+        "similarity_alpha": SIMILARITY_ALPHA,
     }
 
 

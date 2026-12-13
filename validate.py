@@ -31,8 +31,8 @@ connect.sql(f"""
     COUNT(DISTINCT user_id) AS anchor_view_users
     FROM read_parquet('public_dataset/history.parquet')
     WHERE event_type = 'view' 
-    AND event_time_offset_us >= {anchor_start_us} 
-    AND event_time_offset_us <= {validation_end_us}
+    AND event_time_offset_us > {anchor_start_us}
+    AND event_time_offset_us <= {validation_start_us}
 """).show()
 
 # Создадим оконною функцию, которая посчитает последние просмотры объявлений 
@@ -101,18 +101,19 @@ validation_requests = connect.sql(f"""
         SELECT
             user_id,
             item_id,
-            microcat_id,
-            region_id,
+            c.microcat_id,
+            c.region_id,
             event_time_offset_us,
             ROW_NUMBER() OVER (
-                PARTITION BY user_id, microcat_id, region_id
+                PARTITION BY user_id, c.microcat_id, c.region_id
                 ORDER BY event_time_offset_us DESC, item_id ASC
             ) AS view_rank
-        FROM read_parquet('public_dataset/history.parquet')
+        FROM read_parquet('public_dataset/history.parquet') h
+        JOIN read_parquet('public_dataset/catalog.parquet') c USING (item_id)
         WHERE event_type = 'view'
           AND event_time_offset_us > {anchor_start_us}
           AND event_time_offset_us <= {validation_start_us}
-          AND region_id IS NOT NULL
+          AND c.region_id IS NOT NULL
     )
     SELECT 
         CONCAT(

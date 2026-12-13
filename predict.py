@@ -10,7 +10,8 @@ from baseline import (
     query_rows,
 )
 from build_i2i import train_i2i
-from i2i import recommend_i2i
+from i2i import PERSONAL_PARAMS, load_personal_history, recommend_i2i
+from math import exp
 
 
 def main():
@@ -116,6 +117,8 @@ def main():
         neighbors_path,
     )
 
+    settings["personal_params"] = PERSONAL_PARAMS
+
     (artifacts / "final_i2i_config.json").write_text(
         json.dumps(settings, ensure_ascii=False, indent=2)
         + "\n",
@@ -186,24 +189,27 @@ def main():
         """):
             past[user].add(item)
 
+        personal = load_personal_history(db, requests_path, cutoff)
         neighbors = defaultdict(list)
 
-        for anchor, category, region, item in query_rows(db, """
+        for anchor, category, region, item, last_activity in query_rows(db, """
             SELECT
                 anchor_item_id,
                 microcat_id,
                 region_id,
-                neighbor_item_id
+                neighbor_item_id, a.last_activity
             FROM read_parquet(
                 'artifacts/final_i2i_neighbors.parquet'
-            )
+            ) n JOIN item_activity a ON a.item_id = n.neighbor_item_id
             ORDER BY
                 anchor_item_id,
                 microcat_id,
                 region_id,
                 neighbor_rank
         """):
-            neighbors[(anchor, category, region)].append(item)
+            neighbors[(anchor, category, region)].append((
+                item, exp(-(cutoff - last_activity) / 3_600_000_000 / PERSONAL_PARAMS[5])
+            ))
 
         main_ids = {
             row[0]
@@ -258,6 +264,7 @@ def main():
                     popular,
                     past,
                     neighbors,
+                    personal_by_user_group=personal,
                 )
 
                 assert len(recommendations) <= 10
