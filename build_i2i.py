@@ -10,16 +10,8 @@ MIN_COMMON_USERS = 2
 MAX_NEIGHBORS = 200
 
 
-def main():
-    artifacts = Path("artifacts")
-
-    config = json.loads(
-        (artifacts / "validation_config.json").read_text(
-            encoding="utf-8"
-        )
-    )
-
-    cutoff = config["cutoff_us"]
+def train_i2i(requests_path, cutoff, output_path):
+    requests_sql = str(requests_path).replace("'", "''")
     start = cutoff - HISTORY_DAYS * DAY_US
 
     with open_database() as db:
@@ -42,9 +34,7 @@ def main():
             CREATE OR REPLACE TEMP TABLE i2i_views AS
             WITH groups_needed AS (
                 SELECT DISTINCT microcat_id, region_id
-                FROM read_parquet(
-                    'artifacts/validation_requests.parquet'
-                )
+                FROM read_parquet('{requests_sql}')
             ),
             ranked AS (
                 SELECT
@@ -77,7 +67,6 @@ def main():
 
         print("Подсчёт связей...")
 
-        # Пары с одним покупателем сразу отбрасываются.
         db.execute(f"""
             CREATE OR REPLACE TEMP TABLE item_pairs AS
             SELECT
@@ -101,6 +90,7 @@ def main():
                 >= {MIN_COMMON_USERS}
         """)
 
+        # Зрителей считаем по просмотрам, а не по отобранным парам.
         db.execute("""
             CREATE OR REPLACE TEMP TABLE item_users AS
             SELECT
@@ -159,9 +149,7 @@ def main():
                     anchor_item_id,
                     microcat_id,
                     region_id
-                FROM read_parquet(
-                    'artifacts/validation_requests.parquet'
-                )
+                FROM read_parquet('{requests_sql}')
             ),
             ranked AS (
                 SELECT
@@ -207,15 +195,15 @@ def main():
                 microcat_id,
                 region_id,
                 neighbor_rank
-        """).write_parquet(
-            str(artifacts / "i2i_neighbors.parquet")
-        )
+        """).write_parquet(str(output_path))
 
         count = db.execute("""
             SELECT COUNT(*) FROM i2i_neighbors
         """).fetchone()[0]
 
-    settings = {
+    print(f"Сохранено соседей: {count}")
+
+    return {
         "cutoff_us": cutoff,
         "history_window_days": HISTORY_DAYS,
         "max_items_per_group": MAX_ITEMS_PER_GROUP,
@@ -223,13 +211,27 @@ def main():
         "max_neighbors": MAX_NEIGHBORS,
     }
 
+
+def main():
+    artifacts = Path("artifacts")
+
+    config = json.loads(
+        (artifacts / "validation_config.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    settings = train_i2i(
+        artifacts / "validation_requests.parquet",
+        config["cutoff_us"],
+        artifacts / "i2i_neighbors.parquet",
+    )
+
     (artifacts / "i2i_config.json").write_text(
         json.dumps(settings, ensure_ascii=False, indent=2)
         + "\n",
         encoding="utf-8",
     )
-
-    print(f"Сохранено соседей: {count}")
 
 
 if __name__ == "__main__":
